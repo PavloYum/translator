@@ -83,7 +83,7 @@ public class MainActivity extends Activity {
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);setContentView(root);
         root.setOnApplyWindowInsetsListener((view,insets) -> { view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets.consumeSystemWindowInsets(); });
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(22),dp(16),dp(22),dp(10));root.addView(header);body=header;
-        TextView brand=label("TRANSLATOR  /  0.8.1");brand.setTextSize(12);brand.setLetterSpacing(.13f);brand.setTextColor(GREEN);
+        TextView brand=label("TRANSLATOR  /  0.8.2");brand.setTextSize(12);brand.setLetterSpacing(.13f);brand.setTextColor(GREEN);
         TextView title=label("Понимать друг друга");title.setTextSize(27);title.setTypeface(null,android.graphics.Typeface.BOLD);
         connectionBadge=label("Связь с Pi выключена");connectionBadge.setTextSize(13);
         android.widget.FrameLayout container=new android.widget.FrameLayout(this);root.addView(container,new LinearLayout.LayoutParams(-1,0,1));
@@ -107,8 +107,9 @@ public class MainActivity extends Activity {
         iconAction("Перевести с Google",R.drawable.action_translate,this::translate);
         label("Микрофон слева — режим разговора. Удерживайте значок для подсказки.").setTextSize(13);
         translationStatus=label("Первый перевод потребует загрузки моделей");translationStatus.setTextSize(13);translationStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        LinearLayout result=card(translatePage);body=result;smallTitle("ПЕРЕВОД");output=label("");output.setHint("Здесь появится перевод");output.setHintTextColor(MUTED);output.setTextSize(23);output.setMinHeight(dp(76));output.setTextIsSelectable(true);output.setSaveEnabled(false);
-        ImageView attribution=new ImageView(this);attribution.setImageResource(R.drawable.google_translate_attribution);attribution.setAdjustViewBounds(true);attribution.setContentDescription("Powered by Google Translate");result.addView(attribution,new LinearLayout.LayoutParams(-2,-2));
+        LinearLayout result=card(translatePage);body=result;smallTitle("ПЕРЕВОД");output=label("");output.setHint("");output.setHintTextColor(MUTED);output.setTextSize(23);output.setMinHeight(dp(24));output.setTextIsSelectable(true);output.setSaveEnabled(false);
+        ImageView attribution=new ImageView(this);attribution.setImageResource(R.drawable.google_translate_attribution);attribution.setAdjustViewBounds(true);attribution.setContentDescription("Powered by Google Translate");attribution.setVisibility(View.GONE);result.addView(attribution,new LinearLayout.LayoutParams(dp(180),-2));
+        output.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){attribution.setVisibility(s.length()==0?View.GONE:View.VISIBLE);}public void afterTextChanged(Editable e){}});
         autoSpeak=new CheckBox(this);autoSpeak.setText("Озвучивать перевод автоматически");autoSpeak.setTextColor(INK);autoSpeak.setChecked(prefs.getBoolean("auto_speak",false));result.addView(autoSpeak);autoSpeak.setOnCheckedChangeListener((v,enabled)->prefs.edit().putBoolean("auto_speak",enabled).apply());
         primary("Озвучить перевод",this::speak);
         button("Копировать перевод",() -> { if(output.length()>0) { ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("Перевод",output.getText()));Toast.makeText(this,"Перевод скопирован",Toast.LENGTH_SHORT).show(); } });
@@ -160,8 +161,12 @@ public class MainActivity extends Activity {
         journalMore=new Button(this);journalMore.setText("Показать ещё");journalPage.addView(journalMore);journalMore.setOnClickListener(v->loadJournal(false));
         LinearLayout modelPage=page(container);body=modelPage;
         smallTitle("ЯЗЫКОВЫЕ ПАКЕТЫ");
-        label("Перевод текста, распознавание речи и озвучка используют разные пакеты.").setTextSize(14);
+
+        Button detailsToggle=new Button(this);detailsToggle.setText("Подробности ▾");detailsToggle.setAllCaps(false);detailsToggle.setTextColor(MUTED);detailsToggle.setBackgroundColor(android.graphics.Color.TRANSPARENT);modelPage.addView(detailsToggle,new LinearLayout.LayoutParams(-1,dp(48)));
+        LinearLayout details=new LinearLayout(this);details.setOrientation(LinearLayout.VERTICAL);details.setVisibility(View.GONE);modelPage.addView(details);body=details;
         modelStatus=label("Проверка моделей перевода…");speechModels=label("Распознавание речи: сведения ещё не запрошены");voiceModels=label("Голоса: проверка…");
+        for(TextView info:new TextView[]{modelStatus,speechModels,voiceModels})info.setTextSize(13);
+        detailsToggle.setOnClickListener(v->{boolean expand=details.getVisibility()!=View.VISIBLE;details.setVisibility(expand?View.VISIBLE:View.GONE);detailsToggle.setText(expand?"Подробности ▴":"Подробности ▾");});body=modelPage;
         iconAction("Обновить список языков",R.drawable.action_refresh,this::refreshModels);
         smallTitle("ЯЗЫК ПЕРЕВОДА");
         languageRows=new LinearLayout(this);languageRows.setOrientation(LinearLayout.VERTICAL);modelPage.addView(languageRows);renderLanguageRows(languageRows,languages);
