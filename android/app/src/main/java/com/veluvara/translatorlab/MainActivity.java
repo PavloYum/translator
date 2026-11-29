@@ -55,6 +55,13 @@ public class MainActivity extends Activity {
     private ImageButton conversationButton;
     private android.speech.SpeechRecognizer recognizer;
     private boolean conversation=false;
+    private CheckBox duplex;
+    private TextView conversationState;
+    private boolean acceptingSpeech=false;
+    private android.content.BroadcastReceiver noisyReceiver;
+    private android.speech.SpeechRecognizer preflightRecognizer;
+    private int emptySpeechCount=0;
+    private final android.os.Handler playbackHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private long recognitionEpoch=0, utteranceEpoch=0;
     private String activeUtterance="";
     private final android.os.Handler conversationHandler=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -77,13 +84,16 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state); prefs=getSharedPreferences("voice",MODE_PRIVATE);
+        noisyReceiver=new android.content.BroadcastReceiver(){public void onReceive(android.content.Context context,Intent intent){if(AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction()) && (conversation || !activeUtterance.isEmpty())){stopConversation();invalidateTranslation();status.setText("Аудиоустройство отключено. Разговор остановлен.");}}};
+        android.content.IntentFilter noisyFilter=new android.content.IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+        if(android.os.Build.VERSION.SDK_INT>=33)registerReceiver(noisyReceiver,noisyFilter,RECEIVER_NOT_EXPORTED);else registerReceiver(noisyReceiver,noisyFilter);
         journal=new DialogueStore(this);
         dialogueSession=prefs.getString("dialogue_session","");
         if(dialogueSession.isEmpty())newDialogue();
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);setContentView(root);
         root.setOnApplyWindowInsetsListener((view,insets) -> { view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets.consumeSystemWindowInsets(); });
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(22),dp(16),dp(22),dp(10));root.addView(header);body=header;
-        TextView brand=label("TRANSLATOR  /  0.8.2");brand.setTextSize(12);brand.setLetterSpacing(.13f);brand.setTextColor(GREEN);
+        TextView brand=label("TRANSLATOR  /  0.9");brand.setTextSize(12);brand.setLetterSpacing(.13f);brand.setTextColor(GREEN);
         TextView title=label("Понимать друг друга");title.setTextSize(27);title.setTypeface(null,android.graphics.Typeface.BOLD);
         connectionBadge=label("Связь с Pi выключена");connectionBadge.setTextSize(13);
         android.widget.FrameLayout container=new android.widget.FrameLayout(this);root.addView(container,new LinearLayout.LayoutParams(-1,0,1));
@@ -102,6 +112,11 @@ public class MainActivity extends Activity {
         LinearLayout input=card(translatePage);body=input;smallTitle("ВАША ФРАЗА");
         text=new EditText(this);text.setTextSize(19);text.setTextColor(INK);text.setHint("Введите текст или скажите фразу…");text.setMinLines(3);text.setGravity(android.view.Gravity.TOP);text.setSaveEnabled(false);text.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(3000)});input.addView(text,new LinearLayout.LayoutParams(-1,-2));
         automatic=new Switch(this);automatic.setText("Переводить автоматически");automatic.setTextColor(INK);automatic.setChecked(prefs.getBoolean("auto_translate",true));input.addView(automatic);
+        duplex=new CheckBox(this);duplex.setText("Двусторонний разговор RU ↔ DE");duplex.setTextColor(INK);duplex.setChecked(prefs.getBoolean("duplex_ru_de",true));input.addView(duplex);
+        duplex.setOnCheckedChangeListener((v,enabled)->{stopConversation();invalidateTranslation();prefs.edit().putBoolean("duplex_ru_de",enabled).apply();});
+        conversationState=label("Для авторазговора нужны речевые пакеты русского и немецкого.");conversationState.setTextSize(14);conversationState.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        LinearLayout sides=new LinearLayout(this);input.addView(sides);
+        for(int side=0;side<2;side++){final int chosen=side;Button choose=new Button(this);choose.setText(side==0?"RU → DE":"DE → RU");choose.setAllCaps(false);choose.setTextSize(14);sides.addView(choose,new LinearLayout.LayoutParams(0,dp(48),1));choose.setOnClickListener(v->{stopConversation();duplex.setChecked(false);sourceLanguage.setSelection(chosen);languages.setSelection(1-chosen);applyLanguageSelection();requestConversation();});}
         conversationButton=iconAction("Начать разговор",R.drawable.action_mic,() -> {if(conversation){stopConversation();invalidateTranslation();status.setText("Разговор остановлен");}else requestConversation();});
         iconAction("Одна фраза",R.drawable.action_phrase,this::dictate);
         iconAction("Перевести с Google",R.drawable.action_translate,this::translate);
@@ -179,20 +194,21 @@ public class MainActivity extends Activity {
         String[] tabNames={"Перевод","Pi","Настройки","Журнал","Языки"};for(int i=0;i<5;i++){ final int index=i;Button tab=new Button(this);tab.setText(tabNames[i]);tab.setTextSize(11);tab.setPadding(0,0,0,0);tab.setMinWidth(0);tab.setMinimumWidth(0);tab.setAllCaps(false);nav.addView(tab,new LinearLayout.LayoutParams(0,dp(54),1));tabs.add(tab);tab.setOnClickListener(v -> showPage(index)); }
         quietViews(root);showPage(0);
         if(prefs.getBoolean("mqtt_enabled",false) && !prefs.getBoolean("notification_asked",false))requestNotifications();
-        languages.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){prefs.edit().putInt("target_index",pos).apply();updateLanguageChoices();translationInputChanged();loadVoices();}});
-        sourceLanguage.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){prefs.edit().putInt("source_index",pos).apply();updateLanguageChoices();translationInputChanged();}});
         voices.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){if(pos<available.size()) prefs.edit().putString(tag()+"voice",available.get(pos).getName()).apply();}});
         text.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){translationInputChanged();}public void afterTextChanged(Editable e){}});
         automatic.setOnCheckedChangeListener((button,enabled) -> { prefs.edit().putBoolean("auto_translate",enabled).apply();cancelAutomatic();if(enabled)translationInputChanged();else {stopConversation();translationStatus.setText("Ручной режим · нажмите «Перевести с Google»");} });
         preferenceListener=(shared,key) -> { if(key!=null && key.startsWith("mqtt_")) runOnUiThread(this::refreshDiagnostics); };prefs.registerOnSharedPreferenceChangeListener(preferenceListener);refreshDiagnostics();
         tts=new TextToSpeech(this,resultCode -> {ready=resultCode==TextToSpeech.SUCCESS;if(ready){
+            tts.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
             tts.setOnUtteranceProgressListener(new UtteranceProgressListener(){
                 public void onStart(String id){}
                 public void onDone(String id){runOnUiThread(()->speechFinished(id,false));}
                 public void onError(String id){runOnUiThread(()->speechFinished(id,true));}
+                public void onStop(String id,boolean interrupted){runOnUiThread(()->speechFinished(id,true));}
             });loadVoices();}else status.setText("Системный голос недоступен");});
     }
     private void applyLanguageSelection(){
+        if(conversation)stopConversation();
         prefs.edit().putInt("source_index",sourceLanguage.getSelectedItemPosition()).putInt("target_index",languages.getSelectedItemPosition()).apply();
         updateLanguageChoices();translationInputChanged();loadVoices();
     }
@@ -385,12 +401,17 @@ public class MainActivity extends Activity {
         }
         pauseRecognition();
         activeUtterance="translation-"+(++utteranceEpoch);
+        if(conversation)conversationState.setText("Озвучиваю перевод · "+languageNames[languages.getSelectedItemPosition()]);
+        final String expectedUtterance=activeUtterance;
+        playbackHandler.removeCallbacksAndMessages(null);
+        playbackHandler.postDelayed(()->{if(expectedUtterance.equals(activeUtterance)){activeUtterance="";tts.stop();stopConversation();status.setText("Озвучка не завершилась. Повторите запуск разговора.");}},90000);
         if(tts.speak(output.getText().toString(),TextToSpeech.QUEUE_FLUSH,null,activeUtterance)==TextToSpeech.ERROR) {stopConversation();status.setText("Не удалось воспроизвести голос");}
     }
     private void cancelAutomatic() {
         autoHandler.removeCallbacks(autoTranslate);autoPending=false;
     }
     private void translationInputChanged() {
+        if(acceptingSpeech)return;
         if(conversation)pauseRecognition();
         invalidateTranslation();
         if(automatic.isChecked() && !text.getText().toString().trim().isEmpty()) {
@@ -405,6 +426,7 @@ public class MainActivity extends Activity {
         if(autoPending) {autoHandler.removeCallbacks(autoTranslate);autoHandler.postDelayed(autoTranslate,700);}
     }
     private void invalidateTranslation() {
+        playbackHandler.removeCallbacksAndMessages(null);
         cancelAutomatic();
         activeUtterance="";generation++; translating=false;
         if(tts!=null) tts.stop();
@@ -463,7 +485,7 @@ public class MainActivity extends Activity {
     }
     private void speechFinished(String id,boolean error) {
         if(!id.equals(activeUtterance))return;
-        activeUtterance="";
+        activeUtterance="";playbackHandler.removeCallbacksAndMessages(null);
         if(error){stopConversation();status.setText("Ошибка озвучки. Проверьте установленный голос.");}
         else scheduleListening();
     }
@@ -474,6 +496,8 @@ public class MainActivity extends Activity {
     }
     private void stopConversation() {
         conversation=false;pauseRecognition();
+        if(preflightRecognizer!=null){preflightRecognizer.destroy();preflightRecognizer=null;}
+        if(conversationState!=null)conversationState.setText("Разговор остановлен");
         updateConversationIcon(false);
         getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
@@ -486,10 +510,47 @@ public class MainActivity extends Activity {
         }
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},23);return;}
         if(!android.speech.SpeechRecognizer.isRecognitionAvailable(this)){status.setText("Установите системный сервис распознавания речи");return;}
-        invalidateTranslation();automatic.setChecked(true);conversation=true;
+        closeModelProbe();invalidateTranslation();automatic.setChecked(true);conversation=true;emptySpeechCount=0;
+        if(duplex.isChecked() && sourceLanguage.getSelectedItemPosition()>1){sourceLanguage.setSelection(0);languages.setSelection(1);updateLanguageChoices();}
         updateConversationIcon(true);
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        scheduleListening();
+        if(duplex.isChecked())prepareDuplex();else scheduleListening();
+    }
+    private void duplexUnavailable(String reason){
+        stopConversation();prefs.edit().putString("duplex_check",reason).apply();conversationState.setText(reason+" Используйте RU → DE / DE → RU или загрузите пакеты во вкладке «Языки».");
+    }
+    private boolean hasBoth(java.util.Collection<String> codes){boolean ru=false,de=false;for(String tag:codes){int index=DuplexRouter.index(tag);ru|=index==0;de|=index==1;}return ru && de;}
+    private boolean hasBothVoices(){if(!ready || tts.getVoices()==null)return false;java.util.List<String> codes=new ArrayList<>();for(Voice voice:tts.getVoices())if(!voice.isNetworkConnectionRequired())codes.add(voice.getLocale().toLanguageTag());return hasBoth(codes);}
+    private void configureDuplex(Intent intent){
+        if(android.os.Build.VERSION.SDK_INT>=34){
+            intent.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION,true);
+            intent.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH,RecognizerIntent.LANGUAGE_SWITCH_BALANCED);
+            intent.putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES,new ArrayList<>(Arrays.asList("ru-RU","de-DE")));
+            intent.putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES,new ArrayList<>(Arrays.asList("ru-RU","de-DE")));
+        }
+    }
+    private void prepareDuplex(){
+        if(android.os.Build.VERSION.SDK_INT<34 || !android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this)){duplexUnavailable("Автопереключение требует Android 14+ и распознавателя на устройстве.");return;}
+        if(autoSpeak.isChecked() && !hasBothVoices()){duplexUnavailable("Для автоозвучки нужны готовые голоса русского и немецкого.");return;}
+        final long epoch=recognitionEpoch;conversationState.setText("Проверяю готовность RU ↔ DE…");
+        conversationHandler.postDelayed(()->{if(conversation && epoch==recognitionEpoch)duplexUnavailable("Сервис не подтвердил готовность за 15 секунд.");},15000);
+        com.google.mlkit.common.model.RemoteModelManager.getInstance().getDownloadedModels(TranslateRemoteModel.class).addOnSuccessListener(models->{
+            if(!conversation || epoch!=recognitionEpoch || isDestroyed())return;
+            Set<String> codes=new HashSet<>();for(TranslateRemoteModel m:models)codes.add(m.getLanguage());
+            if(!hasBoth(codes)){duplexUnavailable("Сначала загрузите модели перевода RU и DE.");return;}
+            try{
+                preflightRecognizer=android.speech.SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
+                Intent intent=speechIntent();configureDuplex(intent);
+                preflightRecognizer.checkRecognitionSupport(intent,getMainExecutor(),new android.speech.RecognitionSupportCallback(){
+                    public void onSupportResult(android.speech.RecognitionSupport support){
+                        if(!conversation || epoch!=recognitionEpoch || isDestroyed())return;
+                        if(!hasBoth(support.getInstalledOnDeviceLanguages())){duplexUnavailable("Не установлены оба речевых пакета RU и DE.");return;}
+                        preflightRecognizer.destroy();preflightRecognizer=null;prefs.edit().putString("duplex_check","packages_ready").apply();scheduleListening();
+                    }
+                    public void onError(int error){if(conversation && epoch==recognitionEpoch && !isDestroyed())duplexUnavailable("Сервис не подтвердил авторазговор (код "+error+").");}
+                });
+            }catch(RuntimeException e){duplexUnavailable("Сервис не поддерживает проверку авторазговора.");}
+        }).addOnFailureListener(e->{if(conversation && epoch==recognitionEpoch)duplexUnavailable("Не удалось проверить модели перевода.");});
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
         super.onRequestPermissionsResult(request,permissions,results);
@@ -505,15 +566,23 @@ public class MainActivity extends Activity {
         if(!conversation || !resumed)return;
         final long epoch=++recognitionEpoch;
         final int language=sourceLanguage.getSelectedItemPosition();
+        final boolean automaticDirection=duplex.isChecked();
+        final DuplexRouter router=new DuplexRouter(language);
         try{
-            if(prefs.getBoolean("offline_speech",false)){
+            if(prefs.getBoolean("offline_speech",false) || automaticDirection){
                 if(android.os.Build.VERSION.SDK_INT<31 || !android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this)){stopConversation();status.setText("Офлайн-распознаватель недоступен. Проверьте вкладку «Языки» или выключите офлайн-речь.");return;}
                 recognizer=android.speech.SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
             }else recognizer=android.speech.SpeechRecognizer.createSpeechRecognizer(this);
         }catch(RuntimeException e){stopConversation();status.setText("Не удалось открыть сервис распознавания");return;}
         recognizer.setRecognitionListener(new android.speech.RecognitionListener(){
             private boolean current(){return conversation && resumed && epoch==recognitionEpoch;}
-            public void onReadyForSpeech(Bundle b){if(current())status.setText("Слушаю: "+tags[language]+" · говорите");}
+            public void onReadyForSpeech(Bundle b){if(current()){conversationState.setText(automaticDirection?"Слушаю русский или немецкий · говорите по очереди":"Слушаю: "+languageNames[language]);status.setText("Микрофон включён");}}
+            public void onLanguageDetection(Bundle result){
+                if(!current() || !automaticDirection || android.os.Build.VERSION.SDK_INT<34)return;
+                String detected=result.getString(android.speech.SpeechRecognizer.DETECTED_LANGUAGE);
+                router.observe(detected,result.getInt(android.speech.SpeechRecognizer.LANGUAGE_DETECTION_CONFIDENCE_LEVEL,0),result.getInt(android.speech.SpeechRecognizer.LANGUAGE_SWITCH_RESULT,0));
+                prefs.edit().putString("speech_detected_language",detected==null?"unknown":detected).putInt("speech_switch_result",result.getInt(android.speech.SpeechRecognizer.LANGUAGE_SWITCH_RESULT,0)).apply();
+            }
             public void onBeginningOfSpeech(){}
             public void onRmsChanged(float rms){}
             public void onBufferReceived(byte[] b){}
@@ -522,7 +591,11 @@ public class MainActivity extends Activity {
             public void onEvent(int event,Bundle b){}
             public void onError(int error){
                 if(!current())return;
-                if(error==android.speech.SpeechRecognizer.ERROR_NO_MATCH || error==android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT){scheduleListening();return;}
+                prefs.edit().putInt("speech_last_error",error).apply();
+                if(error==android.speech.SpeechRecognizer.ERROR_NO_MATCH || error==android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT){
+                    if(++emptySpeechCount<3){scheduleListening();return;}
+                    stopConversation();conversationState.setText("Три попытки без распознанной фразы. Проверьте микрофон и выбранный язык.");return;
+                }
                 stopConversation();status.setText(SpeechErrors.message(error,tags[language]));
             }
             public void onResults(Bundle b){
@@ -530,7 +603,12 @@ public class MainActivity extends Activity {
                 ArrayList<String> phrases=b.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
                 pauseRecognition();
                 if(language!=sourceLanguage.getSelectedItemPosition() || phrases==null || phrases.isEmpty() || phrases.get(0).trim().isEmpty()){scheduleListening();return;}
-                text.setText(phrases.get(0));translate();
+                int source=automaticDirection?router.source():language;
+                if(source<0){stopConversation();conversationState.setText("Язык не определён надёжно. Выберите RU → DE или DE → RU и повторите фразу.");prefs.edit().putString("duplex_check","language_unconfirmed").apply();return;}
+                emptySpeechCount=0;acceptingSpeech=true;
+                try{if(automaticDirection){sourceLanguage.setSelection(source);languages.setSelection(1-source);prefs.edit().putInt("source_index",source).putInt("target_index",1-source).apply();updateLanguageChoices();loadVoices();}text.setText(phrases.get(0));}finally{acceptingSpeech=false;}
+                conversationState.setText(languageNames[source]+" → "+languageNames[languages.getSelectedItemPosition()]+" · перевожу");
+                prefs.edit().putInt("speech_last_error",0).putString("duplex_check",automaticDirection?"direction_confirmed":"manual_direction").putString("speech_last_direction",tags[source]+"→"+tags[languages.getSelectedItemPosition()]).apply();translate();
             }
         });
         Intent intent=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
@@ -538,6 +616,7 @@ public class MainActivity extends Activity {
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE,tags[language]);
         intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,prefs.getBoolean("offline_speech",false));
         intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1);
+        if(automaticDirection)configureDuplex(intent);
         try{recognizer.startListening(intent);
             conversationHandler.postDelayed(()->{if(conversation && epoch==recognitionEpoch){stopConversation();status.setText("Сервис речи не ответил за 45 секунд. Повторите запуск микрофона.");}},45000);
         }catch(RuntimeException e){stopConversation();status.setText("Не удалось включить распознавание речи");}
@@ -595,6 +674,6 @@ public class MainActivity extends Activity {
             finally { recording=false; if(mic!=null) { try { mic.stop(); } catch(IllegalStateException ignored) {} mic.release(); } }
         },"audio-capture"); worker.start();
     }
-    @Override protected void onPause() {stopConversation();activeUtterance="";resumed=false;autoHandler.removeCallbacks(autoTranslate); recording=false; if(tts!=null) tts.stop(); super.onPause(); }
-    @Override protected void onDestroy() { closeModelProbe();journalEpoch++;journalWorker.execute(()->journal.close());journalWorker.shutdown();recording=false; invalidateTranslation(); if(tts!=null) tts.shutdown(); if(preferenceListener!=null) prefs.unregisterOnSharedPreferenceChangeListener(preferenceListener);super.onDestroy(); }
+    @Override protected void onPause() {stopConversation();playbackHandler.removeCallbacksAndMessages(null);activeUtterance="";resumed=false;autoHandler.removeCallbacks(autoTranslate); recording=false; if(tts!=null) tts.stop(); super.onPause(); }
+    @Override protected void onDestroy() { if(noisyReceiver!=null)unregisterReceiver(noisyReceiver);closeModelProbe();journalEpoch++;journalWorker.execute(()->journal.close());journalWorker.shutdown();recording=false; invalidateTranslation(); if(tts!=null) tts.shutdown(); if(preferenceListener!=null) prefs.unregisterOnSharedPreferenceChangeListener(preferenceListener);super.onDestroy(); }
 }

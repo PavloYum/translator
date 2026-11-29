@@ -57,3 +57,8 @@ java -cp android/build/guard-tests com.veluvara.translatorlab.CommandGuardTest
 
 Version 0.4 adds background_service, app_visible, voice_target (de) report fields.
 The last diagnostic report is retained privately for the UI; no personal text.
+
+Version 0.9 adds android_sdk, duplex_check, speech_detected_language,
+speech_last_direction, speech_last_error, speech_switch_result, journal_last_result.
+These are last-observed technical metadata, not proof of currently functioning
+microphone or accurate recognition. No transcript, journal text or audio is sent.

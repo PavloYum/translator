@@ -2,6 +2,7 @@
 
 | Версия | Содержимое | Скачать |
 |---|---|---|
+| 0.9.0-preview | Двусторонний RU ↔ DE с проверкой готовности | [APK](https://github.com/PavloYum/translator/releases/download/v0.9.0-preview/translator-0.9.0-preview.apk) |
 | 0.8.2-preview | Свёрнутые подробности и компактный блок результата | [APK](https://github.com/PavloYum/translator/releases/download/v0.8.2-preview/translator-0.8.2-preview.apk) |
 | 0.8.1-preview | Новый список выбора и загрузки языков | [APK](https://github.com/PavloYum/translator/releases/download/v0.8.1-preview/translator-0.8.1-preview.apk) |
 | 0.8.0-preview | Языковые пакеты, офлайн-речь, исправление журнала | [APK](https://github.com/PavloYum/translator/releases/download/v0.8.0-preview/translator-0.8.0-preview.apk) |
