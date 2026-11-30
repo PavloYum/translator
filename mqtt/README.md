@@ -62,3 +62,5 @@ Version 0.9 adds android_sdk, duplex_check, speech_detected_language,
 speech_last_direction, speech_last_error, speech_switch_result, journal_last_result.
 These are last-observed technical metadata, not proof of currently functioning
 microphone or accurate recognition. No transcript, journal text or audio is sent.
+
+0.9.1 adds speech_installed_packages (last reported installed on-device locale codes). No conversation content.

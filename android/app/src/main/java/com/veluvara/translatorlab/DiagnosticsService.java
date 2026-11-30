@@ -74,9 +74,9 @@ public final class DiagnosticsService extends Service {
     private void selfTest(String id,boolean remote) {
         if(!alive) return;
         JSONObject report=new JSONObject();
-        try { report.put("request_id",id).put("version","0.9.0-preview").put("timestamp",System.currentTimeMillis()/1000)
+        try { report.put("request_id",id).put("version","0.9.1-preview").put("timestamp",System.currentTimeMillis()/1000)
             .put("tts_ready",ready).put("offline_voices_for_target",offlineVoices()).put("voice_target","de")
-            .put("android_sdk",Build.VERSION.SDK_INT).put("duplex_check",prefs.getString("duplex_check","not_checked"))
+            .put("speech_installed_packages",prefs.getString("speech_installed_packages","unknown")).put("android_sdk",Build.VERSION.SDK_INT).put("duplex_check",prefs.getString("duplex_check","not_checked"))
             .put("speech_detected_language",prefs.getString("speech_detected_language","unknown")).put("speech_last_direction",prefs.getString("speech_last_direction","unknown"))
             .put("speech_last_error",prefs.getInt("speech_last_error",0)).put("speech_switch_result",prefs.getInt("speech_switch_result",0))
             .put("journal_last_result",prefs.getString("journal_last_result","unknown"))

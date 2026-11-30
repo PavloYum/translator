@@ -61,6 +61,7 @@ public class MainActivity extends Activity {
     private android.content.BroadcastReceiver noisyReceiver;
     private android.speech.SpeechRecognizer preflightRecognizer;
     private int emptySpeechCount=0;
+    private boolean speechDownloadAttempted=false;
     private final android.os.Handler playbackHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private long recognitionEpoch=0, utteranceEpoch=0;
     private String activeUtterance="";
@@ -93,7 +94,7 @@ public class MainActivity extends Activity {
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);setContentView(root);
         root.setOnApplyWindowInsetsListener((view,insets) -> { view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets.consumeSystemWindowInsets(); });
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(22),dp(16),dp(22),dp(10));root.addView(header);body=header;
-        TextView brand=label("TRANSLATOR  /  0.9");brand.setTextSize(12);brand.setLetterSpacing(.13f);brand.setTextColor(GREEN);
+        TextView brand=label("TRANSLATOR  /  0.9.1");brand.setTextSize(12);brand.setLetterSpacing(.13f);brand.setTextColor(GREEN);
         TextView title=label("Понимать друг друга");title.setTextSize(27);title.setTypeface(null,android.graphics.Typeface.BOLD);
         connectionBadge=label("Связь с Pi выключена");connectionBadge.setTextSize(13);
         android.widget.FrameLayout container=new android.widget.FrameLayout(this);root.addView(container,new LinearLayout.LayoutParams(-1,0,1));
@@ -288,7 +289,8 @@ public class MainActivity extends Activity {
                         TextView original=label(entry.original);original.setTextIsSelectable(true);original.setSaveEnabled(false);
                         TextView translated=label(entry.translated);translated.setTextColor(GREEN);translated.setTextIsSelectable(true);translated.setSaveEnabled(false);
                         iconAction("Копировать фразу и перевод",R.drawable.action_copy,()->{((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("Диалог",entry.original+"\n"+entry.translated));Toast.makeText(this,"Скопировано",Toast.LENGTH_SHORT).show();});
-                        iconAction("Удалить этот диалог",R.drawable.action_trash,()->confirmDelete(entry.session));
+                        iconAction("Удалить это сообщение",R.drawable.action_trash,()->confirmDeleteEntry(entry.id));
+                        iconAction("Действия с диалогом",R.drawable.action_more,()->new AlertDialog.Builder(this).setTitle("Действия с диалогом").setItems(new String[]{"Удалить весь этот диалог"},(dialog,which)->confirmDelete(entry.session)).setNegativeButton("Отмена",null).show());
                         journalBefore=entry.id;
                     }
                     body=previous;journalMore.setVisibility(entries.size()==50?View.VISIBLE:View.GONE);
@@ -296,6 +298,13 @@ public class MainActivity extends Activity {
                 });
             }catch(Exception e){runOnUiThread(()->{if(!isDestroyed() && epoch==journalEpoch){journalLoading=false;journalMore.setEnabled(true);journalTitle.setText("Не удалось открыть журнал. Попробуйте обновить.");}});}
         });
+    }
+    private void confirmDeleteEntry(long id){
+        new AlertDialog.Builder(this).setTitle("Удалить это сообщение?").setMessage("Удалится только выбранная фраза вместе с её переводом. Остальные сообщения останутся.")
+            .setNegativeButton("Отмена",null).setPositiveButton("Удалить",(dialog,which)->journalWorker.execute(()->{
+                try{journal.deleteEntry(id);runOnUiThread(()->{if(!isDestroyed())loadJournal(true);});}
+                catch(Exception e){runOnUiThread(()->{if(!isDestroyed())Toast.makeText(this,"Не удалось удалить сообщение",Toast.LENGTH_LONG).show();});}
+            })).show();
     }
     private void confirmDelete(String session){
         new AlertDialog.Builder(this).setTitle(session==null?"Удалить весь журнал?":"Удалить этот диалог?").setMessage("Сохранённые фразы и переводы будут удалены с этого телефона.")
@@ -510,7 +519,7 @@ public class MainActivity extends Activity {
         }
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},23);return;}
         if(!android.speech.SpeechRecognizer.isRecognitionAvailable(this)){status.setText("Установите системный сервис распознавания речи");return;}
-        closeModelProbe();invalidateTranslation();automatic.setChecked(true);conversation=true;emptySpeechCount=0;
+        closeModelProbe();invalidateTranslation();automatic.setChecked(true);conversation=true;emptySpeechCount=0;speechDownloadAttempted=false;
         if(duplex.isChecked() && sourceLanguage.getSelectedItemPosition()>1){sourceLanguage.setSelection(0);languages.setSelection(1);updateLanguageChoices();}
         updateConversationIcon(true);
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -544,13 +553,42 @@ public class MainActivity extends Activity {
                 preflightRecognizer.checkRecognitionSupport(intent,getMainExecutor(),new android.speech.RecognitionSupportCallback(){
                     public void onSupportResult(android.speech.RecognitionSupport support){
                         if(!conversation || epoch!=recognitionEpoch || isDestroyed())return;
-                        if(!hasBoth(support.getInstalledOnDeviceLanguages())){duplexUnavailable("Не установлены оба речевых пакета RU и DE.");return;}
+                        prefs.edit().putString("speech_installed_packages",String.join(",",support.getInstalledOnDeviceLanguages())).apply();
+                        java.util.List<String> missing=SpeechPacks.missing(support.getInstalledOnDeviceLanguages());
+                        if(!missing.isEmpty()){
+                            if(speechDownloadAttempted){duplexUnavailable("После загрузки сервис ещё не подтвердил пакеты: "+String.join(", ",missing)+".");return;}
+                            speechDownloadAttempted=true;downloadDuplexPackages(missing,0,epoch);return;
+                        }
                         preflightRecognizer.destroy();preflightRecognizer=null;prefs.edit().putString("duplex_check","packages_ready").apply();scheduleListening();
                     }
                     public void onError(int error){if(conversation && epoch==recognitionEpoch && !isDestroyed())duplexUnavailable("Сервис не подтвердил авторазговор (код "+error+").");}
                 });
             }catch(RuntimeException e){duplexUnavailable("Сервис не поддерживает проверку авторазговора.");}
         }).addOnFailureListener(e->{if(conversation && epoch==recognitionEpoch)duplexUnavailable("Не удалось проверить модели перевода.");});
+    }
+    @android.annotation.TargetApi(34)
+    private void downloadDuplexPackages(java.util.List<String> missing,int index,long epoch){
+        if(!conversation || epoch!=recognitionEpoch || isDestroyed())return;
+        conversationHandler.removeCallbacksAndMessages(null);
+        if(index>=missing.size()){
+            if(preflightRecognizer!=null){preflightRecognizer.destroy();preflightRecognizer=null;}
+            prepareDuplex();return;
+        }
+        String language=missing.get(index);
+        conversationState.setText("Подготовка микрофона: загружаю речевой пакет "+language+". Нужен интернет; дождитесь завершения.");
+        prefs.edit().putString("duplex_check","downloading:"+language).apply();
+        conversationHandler.postDelayed(()->{if(conversation && epoch==recognitionEpoch)duplexUnavailable("Загрузка "+language+" не завершилась за 2 минуты. Проверьте сеть и повторите запуск.");},120000);
+        Intent request=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        request.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        request.putExtra(RecognizerIntent.EXTRA_LANGUAGE,language);
+        try{preflightRecognizer.triggerModelDownload(request,getMainExecutor(),new android.speech.ModelDownloadListener(){
+            private boolean finished=false;
+            private boolean current(){return !finished && conversation && epoch==recognitionEpoch && !isDestroyed();}
+            public void onProgress(int percent){if(current())conversationState.setText("Загрузка речевого пакета "+language+": "+Math.max(0,Math.min(100,percent))+"%");}
+            public void onSuccess(){if(!current())return;finished=true;downloadDuplexPackages(missing,index+1,epoch);}
+            public void onScheduled(){if(!current())return;finished=true;duplexUnavailable("Android поставил пакет "+language+" в очередь. Дождитесь загрузки и нажмите микрофон снова.");}
+            public void onError(int error){if(!current())return;finished=true;duplexUnavailable("Не удалось загрузить речевой пакет "+language+" (код "+error+"). Проверьте интернет и свободное место.");}
+        });}catch(RuntimeException e){duplexUnavailable("Сервис не принял загрузку речевого пакета "+language+".");}
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
         super.onRequestPermissionsResult(request,permissions,results);

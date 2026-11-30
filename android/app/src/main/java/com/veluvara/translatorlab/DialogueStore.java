@@ -27,6 +27,8 @@ final class DialogueStore extends SQLiteOpenHelper {
             while(c.moveToNext())result.add(new Entry(c.getLong(0),c.getString(1),c.getLong(2),c.getString(3),c.getString(4),c.getString(5),c.getString(6)));
         }return result;
     }
+    static final String DELETE_ENTRY_WHERE="id = ?";
+    void deleteEntry(long id){if(id<=0)throw new IllegalArgumentException("Invalid entry id");getWritableDatabase().delete("phrases",DELETE_ENTRY_WHERE,new String[]{Long.toString(id)});}
     void delete(String session){getWritableDatabase().delete("phrases",session==null?null:"session = ?",session==null?null:new String[]{session});}
     static final class Entry {
         final long id,created;final String session,from,to,original,translated;
