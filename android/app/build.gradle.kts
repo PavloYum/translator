@@ -6,8 +6,8 @@ android {
         applicationId = "com.veluvara.translatorlab"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.9.1-preview"
+        versionCode = 15
+        versionName = "0.10.0-preview"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }

@@ -2,6 +2,7 @@
 
 | Версия | Содержимое | Скачать |
 |---|---|---|
+| 0.10.0-preview | Экспериментальная очередь записи во время перевода | [APK](https://github.com/PavloYum/translator/releases/download/v0.10.0-preview/translator-0.10.0-preview.apk) |
 | 0.9.1-preview | Подготовка речевых пакетов и удаление одного сообщения | [APK](https://github.com/PavloYum/translator/releases/download/v0.9.1-preview/translator-0.9.1-preview.apk) |
 | 0.9.0-preview | Двусторонний RU ↔ DE с проверкой готовности | [APK](https://github.com/PavloYum/translator/releases/download/v0.9.0-preview/translator-0.9.0-preview.apk) |
 | 0.8.2-preview | Свёрнутые подробности и компактный блок результата | [APK](https://github.com/PavloYum/translator/releases/download/v0.8.2-preview/translator-0.8.2-preview.apk) |

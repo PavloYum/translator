@@ -55,6 +55,9 @@ public class MainActivity extends Activity {
     private ImageButton conversationButton;
     private android.speech.SpeechRecognizer recognizer;
     private boolean conversation=false;
+    private ConversationAudio conversationAudio;
+    private android.os.ParcelFileDescriptor[] speechPipe;
+    private final android.os.Handler captureHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private CheckBox duplex;
     private TextView conversationState;
     private boolean acceptingSpeech=false;
@@ -94,7 +97,7 @@ public class MainActivity extends Activity {
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);setContentView(root);
         root.setOnApplyWindowInsetsListener((view,insets) -> { view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets.consumeSystemWindowInsets(); });
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(22),dp(16),dp(22),dp(10));root.addView(header);body=header;
-        TextView brand=label("TRANSLATOR  /  0.9.1");brand.setTextSize(12);brand.setLetterSpacing(.13f);brand.setTextColor(GREEN);
+        TextView brand=label("TRANSLATOR  /  0.10.0");brand.setTextSize(12);brand.setLetterSpacing(.13f);brand.setTextColor(GREEN);
         TextView title=label("Понимать друг друга");title.setTextSize(27);title.setTypeface(null,android.graphics.Typeface.BOLD);
         connectionBadge=label("Связь с Pi выключена");connectionBadge.setTextSize(13);
         android.widget.FrameLayout container=new android.widget.FrameLayout(this);root.addView(container,new LinearLayout.LayoutParams(-1,0,1));
@@ -400,6 +403,7 @@ public class MainActivity extends Activity {
         status.setText(available.isEmpty()?"Установите офлайн-голос этого языка в настройках Android":"Выбран голос без требования сети. Проверьте звучание на телефоне.");
     }
     private void speak() {
+        if(conversation && !headphonesConnected()){stopConversation();status.setText("Подключите наушники для озвучки разговора");return;}
         if(conversation && (!ready || available.isEmpty())) {stopConversation();status.setText("Установите голос выбранного языка или выключите автоозвучку");return;}
         if(recording) { status.setText("Сначала остановите запись"); return; }
         if(output.getText().length()==0) { status.setText("Сначала переведите фразу"); return; }
@@ -500,11 +504,14 @@ public class MainActivity extends Activity {
     }
     private void pauseRecognition() {
         recognitionEpoch++;
+        if(speechPipe!=null){for(android.os.ParcelFileDescriptor fd:speechPipe)try{fd.close();}catch(IOException ignored){}speechPipe=null;}
         conversationHandler.removeCallbacksAndMessages(null);
         if(recognizer!=null){recognizer.cancel();recognizer.destroy();recognizer=null;}
     }
     private void stopConversation() {
         conversation=false;pauseRecognition();
+        captureHandler.removeCallbacksAndMessages(null);
+        if(conversationAudio!=null){conversationAudio.close();conversationAudio=null;}
         if(preflightRecognizer!=null){preflightRecognizer.destroy();preflightRecognizer=null;}
         if(conversationState!=null)conversationState.setText("Разговор остановлен");
         updateConversationIcon(false);
@@ -512,10 +519,12 @@ public class MainActivity extends Activity {
     }
     private void requestConversation() {
         if(recording){status.setText("Сначала остановите запись WAV");return;}
-        if(!prefs.getBoolean("speech_consent",false)) {
+        if(android.os.Build.VERSION.SDK_INT<33){status.setText("Непрерывный захват требует Android 13+");return;}
+        if(autoSpeak.isChecked() && !headphonesConnected()){status.setText("Для разговора с автоозвучкой подключите наушники или выключите автоозвучку");return;}
+        if(!prefs.getBoolean("buffered_speech_consent",false)) {
             new AlertDialog.Builder(this).setTitle("Режим разговора")
-                .setMessage("Микрофон будет слушать фразы до остановки или выхода из приложения. Системный сервис Android может отправлять речь своему провайдеру. При озвучке микрофон приостанавливается.")
-                .setNegativeButton("Отмена",null).setPositiveButton("Включить",(d,w)->{prefs.edit().putBoolean("speech_consent",true).apply();requestConversation();}).show();return;
+                .setMessage("Экспериментальный режим Android 13+: микрофон записывает до остановки или выхода из приложения. Поддержка передачи записи распознавателю зависит от телефона. Системный сервис Android может отправлять речь своему провайдеру. Запись продолжается во время перевода; короткие фрагменты хранятся только в памяти. Для автоозвучки нужны наушники.")
+                .setNegativeButton("Отмена",null).setPositiveButton("Включить",(d,w)->{prefs.edit().putBoolean("buffered_speech_consent",true).apply();requestConversation();}).show();return;
         }
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},23);return;}
         if(!android.speech.SpeechRecognizer.isRecognitionAvailable(this)){status.setText("Установите системный сервис распознавания речи");return;}
@@ -600,8 +609,22 @@ public class MainActivity extends Activity {
         final long epoch=recognitionEpoch;
         conversationHandler.postDelayed(()->{if(conversation && resumed && epoch==recognitionEpoch)listenPhrase();},600);
     }
+    private boolean headphonesConnected(){
+        AudioManager manager=(AudioManager)getSystemService(AUDIO_SERVICE);
+        for(AudioDeviceInfo d:manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)){
+            int t=d.getType();if(t==AudioDeviceInfo.TYPE_WIRED_HEADSET || t==AudioDeviceInfo.TYPE_WIRED_HEADPHONES || t==AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || t==AudioDeviceInfo.TYPE_BLUETOOTH_SCO || t==AudioDeviceInfo.TYPE_USB_HEADSET || t==AudioDeviceInfo.TYPE_BLE_HEADSET)return true;
+        }return false;
+    }
+    private void watchCapture(){
+        if(!conversation || conversationAudio==null)return;
+        if(conversationAudio.failure!=null){String reason=conversationAudio.failure;stopConversation();status.setText(reason);return;}
+        captureHandler.postDelayed(this::watchCapture,300);
+    }
     private void listenPhrase(){
         if(!conversation || !resumed)return;
+        if(conversationAudio==null){try{conversationAudio=new ConversationAudio(this);watchCapture();}catch(RuntimeException e){stopConversation();status.setText("Не удалось открыть непрерывный захват микрофона");return;}}
+        final byte[] captured=conversationAudio.poll();
+        if(captured==null){conversationState.setText("Микрофон записывает · ожидаю завершения фразы");conversationHandler.postDelayed(this::listenPhrase,100);return;}
         final long epoch=++recognitionEpoch;
         final int language=sourceLanguage.getSelectedItemPosition();
         final boolean automaticDirection=duplex.isChecked();
@@ -631,6 +654,7 @@ public class MainActivity extends Activity {
                 if(!current())return;
                 prefs.edit().putInt("speech_last_error",error).apply();
                 if(error==android.speech.SpeechRecognizer.ERROR_NO_MATCH || error==android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT){
+                    if(conversationAudio!=null){scheduleListening();return;}
                     if(++emptySpeechCount<3){scheduleListening();return;}
                     stopConversation();conversationState.setText("Три попытки без распознанной фразы. Проверьте микрофон и выбранный язык.");return;
                 }
@@ -655,9 +679,15 @@ public class MainActivity extends Activity {
         intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,prefs.getBoolean("offline_speech",false));
         intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1);
         if(automaticDirection)configureDuplex(intent);
-        try{recognizer.startListening(intent);
+        try{
+            speechPipe=ConversationAudio.pipe(captured);
+            intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE,speechPipe[0]);
+            intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT,1);
+            intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING,AudioFormat.ENCODING_PCM_16BIT);
+            intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE,16000);
+            recognizer.startListening(intent);
             conversationHandler.postDelayed(()->{if(conversation && epoch==recognitionEpoch){stopConversation();status.setText("Сервис речи не ответил за 45 секунд. Повторите запуск микрофона.");}},45000);
-        }catch(RuntimeException e){stopConversation();status.setText("Не удалось включить распознавание речи");}
+        }catch(RuntimeException | IOException e){stopConversation();status.setText("Не удалось передать запись распознавателю");}
     }
     private void dictate() {
         stopConversation();
