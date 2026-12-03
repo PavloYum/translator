@@ -71,14 +71,17 @@ public final class DiagnosticsService extends Service {
         if(timeout!=null) main.removeCallbacks(timeout);
         if(translator!=null) { translator.close(); translator=null; }
     }
+    private String installedVersion() {
+        try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(android.content.pm.PackageManager.NameNotFoundException e){return "unknown";}
+    }
     private void selfTest(String id,boolean remote) {
         if(!alive) return;
         JSONObject report=new JSONObject();
-        try { report.put("request_id",id).put("version","0.9.1-preview").put("timestamp",System.currentTimeMillis()/1000)
+        try { report.put("request_id",id).put("version",installedVersion()).put("timestamp",System.currentTimeMillis()/1000)
             .put("tts_ready",ready).put("offline_voices_for_target",offlineVoices()).put("voice_target","de")
             .put("speech_installed_packages",prefs.getString("speech_installed_packages","unknown")).put("android_sdk",Build.VERSION.SDK_INT).put("duplex_check",prefs.getString("duplex_check","not_checked"))
             .put("speech_detected_language",prefs.getString("speech_detected_language","unknown")).put("speech_last_direction",prefs.getString("speech_last_direction","unknown"))
-            .put("speech_last_error",prefs.getInt("speech_last_error",0)).put("speech_switch_result",prefs.getInt("speech_switch_result",0))
+            .put("speech_error_at",prefs.getLong("speech_error_at",0)).put("buffered_capture",prefs.getBoolean("buffered_capture",false)).put("offline_speech",prefs.getBoolean("offline_speech",false)).put("duplex_enabled",prefs.getBoolean("duplex_ru_de",true)).put("speech_last_error",prefs.getInt("speech_last_error",0)).put("speech_switch_result",prefs.getInt("speech_switch_result",0))
             .put("journal_last_result",prefs.getString("journal_last_result","unknown"))
             .put("microphone_tested",false).put("background_service",true).put("app_visible",MainActivity.UI_VISIBLE);
             if(testing) { report.put("status","busy"); if(remote && mqtt!=null) mqtt.reply(report); return; }

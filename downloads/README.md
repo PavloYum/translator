@@ -2,6 +2,7 @@
 
 | Версия | Содержимое | Скачать |
 |---|---|---|
+| 0.10.2-preview | Исправление номера версии и диагностика речи | [APK](https://github.com/PavloYum/translator/releases/download/v0.10.2-preview/translator-0.10.2-preview.apk) |
 | 0.10.1-preview | Восстановление обычного запуска микрофона | [APK](https://github.com/PavloYum/translator/releases/download/v0.10.1-preview/translator-0.10.1-preview.apk) |
 | 0.10.0-preview | Экспериментальная очередь записи во время перевода | [APK](https://github.com/PavloYum/translator/releases/download/v0.10.0-preview/translator-0.10.0-preview.apk) |
 | 0.9.1-preview | Подготовка речевых пакетов и удаление одного сообщения | [APK](https://github.com/PavloYum/translator/releases/download/v0.9.1-preview/translator-0.9.1-preview.apk) |

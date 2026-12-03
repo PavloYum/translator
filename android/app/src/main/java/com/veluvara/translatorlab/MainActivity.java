@@ -98,7 +98,7 @@ public class MainActivity extends Activity {
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(BG);setContentView(root);
         root.setOnApplyWindowInsetsListener((view,insets) -> { view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());return insets.consumeSystemWindowInsets(); });
         LinearLayout header=new LinearLayout(this);header.setOrientation(LinearLayout.VERTICAL);header.setPadding(dp(22),dp(16),dp(22),dp(10));root.addView(header);body=header;
-        TextView brand=label("TRANSLATOR  /  0.10.1");brand.setTextSize(12);brand.setLetterSpacing(.13f);brand.setTextColor(GREEN);
+        TextView brand=label("TRANSLATOR  /  0.10.2");brand.setTextSize(12);brand.setLetterSpacing(.13f);brand.setTextColor(GREEN);
         TextView title=label("Понимать друг друга");title.setTextSize(27);title.setTypeface(null,android.graphics.Typeface.BOLD);
         connectionBadge=label("Связь с Pi выключена");connectionBadge.setTextSize(13);
         android.widget.FrameLayout container=new android.widget.FrameLayout(this);root.addView(container,new LinearLayout.LayoutParams(-1,0,1));
@@ -664,7 +664,7 @@ public class MainActivity extends Activity {
             public void onEvent(int event,Bundle b){}
             public void onError(int error){
                 if(!current())return;
-                prefs.edit().putInt("speech_last_error",error).apply();
+                prefs.edit().putInt("speech_last_error",error).putLong("speech_error_at",System.currentTimeMillis()/1000).apply();
                 if(error==android.speech.SpeechRecognizer.ERROR_NO_MATCH || error==android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT){
                     if(conversationAudio!=null){scheduleListening();return;}
                     if(++emptySpeechCount<3){scheduleListening();return;}
@@ -682,7 +682,7 @@ public class MainActivity extends Activity {
                 emptySpeechCount=0;acceptingSpeech=true;
                 try{if(automaticDirection){sourceLanguage.setSelection(source);languages.setSelection(1-source);prefs.edit().putInt("source_index",source).putInt("target_index",1-source).apply();updateLanguageChoices();loadVoices();}text.setText(phrases.get(0));}finally{acceptingSpeech=false;}
                 conversationState.setText(languageNames[source]+" → "+languageNames[languages.getSelectedItemPosition()]+" · перевожу");
-                prefs.edit().putInt("speech_last_error",0).putString("duplex_check",automaticDirection?"direction_confirmed":"manual_direction").putString("speech_last_direction",tags[source]+"→"+tags[languages.getSelectedItemPosition()]).apply();translate();
+                prefs.edit().putInt("speech_last_error",0).putLong("speech_error_at",0).putString("duplex_check",automaticDirection?"direction_confirmed":"manual_direction").putString("speech_last_direction",tags[source]+"→"+tags[languages.getSelectedItemPosition()]).apply();translate();
             }
         });
         Intent intent=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
